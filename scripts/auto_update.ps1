@@ -1,4 +1,6 @@
 ﻿$ErrorActionPreference = "Stop"
+$env:GIT_TERMINAL_PROMPT = "0"
+$env:GCM_INTERACTIVE = "never"
 
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 $LogPath = Join-Path $PSScriptRoot "auto_update.log"
