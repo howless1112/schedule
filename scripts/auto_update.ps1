@@ -35,6 +35,7 @@ try {
     if (-not $GitExe) {
         throw "git.exe not found (install Git or GitHub Desktop)"
     }
+    $env:PATH = "$(Split-Path -Parent $GitExe);$env:PATH"
 
     # Поиск uv.exe
     $UvExe = $null
