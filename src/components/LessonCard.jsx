@@ -1,4 +1,4 @@
-import { Clock, ExternalLink, MapPin, User } from 'lucide-react';
+import { Clock, ExternalLink, MapPin, Monitor, User } from 'lucide-react';
 import { formatMinutes } from '../utils/time';
 
 const TYPE_META = {
@@ -28,6 +28,12 @@ const TYPE_META = {
   },
   consult: {
     label: 'Консультация',
+    accent: '#8b5cf6',
+    badgeBg: 'rgba(139, 92, 246, 0.14)',
+    badgeText: '#8b5cf6',
+  },
+  event: {
+    label: 'Кураторский / Инфо',
     accent: '#8b5cf6',
     badgeBg: 'rgba(139, 92, 246, 0.14)',
     badgeText: '#8b5cf6',
@@ -155,10 +161,17 @@ export default function LessonCard({ lesson, liveState, index }) {
               style={{ color: 'var(--tg-theme-hint-color)' }}
             >
               {lesson.r && (
-                <span className="inline-flex items-center gap-1 font-medium">
-                  <MapPin className="w-3.5 h-3.5 shrink-0" />
-                  <span>ауд. {lesson.r}</span>
-                </span>
+                lesson.r.toUpperCase() === 'ОП' ? (
+                  <span className="inline-flex items-center gap-1 font-medium">
+                    <Monitor className="w-3.5 h-3.5 shrink-0" />
+                    <span>Дистанционно (ОП)</span>
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 font-medium">
+                    <MapPin className="w-3.5 h-3.5 shrink-0" />
+                    <span>ауд. {lesson.r}</span>
+                  </span>
+                )
               )}
 
               {lesson.t && (

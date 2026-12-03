@@ -79,10 +79,29 @@ DAY_NAMES = (
 )
 
 TIME_RANGE_RE = re.compile(
-    r"(\d{1,2})[.:](\d{2})\s*[-–—]+\s*(\d{1,2})[.:](\d{2})"
+    r"(?<!\d)(\d{1,2})[.:-](\d{2})\s*[-–—]+\s*(\d{1,2})[.:-](\d{2})(?!\d)"
 )
 SINGLE_TIME_PREFIX_RE = re.compile(r"^(\d{1,2})[.:](\d{2})\s+")
 DATE_STR_RE = re.compile(r"^(\d{1,2})[.,](\d{1,2})(?:[.,](\d{2,4}))?$")
+
+FOOTER_MARKERS = (
+    "декан",
+    "методист",
+    "утверждаю",
+    "проректор",
+    "начальник уму",
+    "клачкова",
+    "шидловский",
+    "составил",
+    "подпис",
+)
+
+INLINE_TEACHER_RE = re.compile(
+    r"(?:проф\.|доц\.|ст\.?\s*преп\.|ст\.?\s*пр\.|преп\.|пр\.-ст\.|пр\.)\s*[А-ЯЁ][а-яё-]+(?:\s+[А-ЯЁ]\.\s*[А-ЯЁ]\.)?"
+)
+INLINE_ROOM_RE = re.compile(r"ауд\.?\s*([0-9]+[а-яёa-z]?|\bОП\b)", re.IGNORECASE)
+OP_TOKEN_RE = re.compile(r"(?<![а-яёa-z0-9])оп(?![а-яёa-z0-9])", re.IGNORECASE)
+DO_TOKEN_RE = re.compile(r"(?<![а-яёa-z0-9])д/о(?![а-яёa-z0-9])|дистанцион", re.IGNORECASE)
 
 
 _FORCE_URLLIB = False
@@ -180,9 +199,48 @@ def normalize_room(value: Any) -> str:
 def normalize_time_pair(start_h: str, start_m: str, end_h: str, end_m: str) -> tuple[str, str] | None:
     sh_i, sm_i = int(start_h), int(start_m)
     eh_i, em_i = int(end_h), int(end_m)
-    if not (0 <= sh_i <= 23 and 0 <= eh_i <= 23 and 0 <= sm_i <= 59 and 0 <= em_i <= 59):
+    if not (7 <= sh_i <= 22 and 7 <= eh_i <= 23 and 0 <= sm_i <= 59 and 0 <= em_i <= 59):
+        return None
+    if (sh_i * 60 + sm_i) >= (eh_i * 60 + em_i):
         return None
     return f"{sh_i:02d}:{sm_i:02d}", f"{eh_i:02d}:{em_i:02d}"
+
+
+def is_footer_or_meta_text(text: str) -> bool:
+    """Распознает служебные строки подвала/утверждения (декан, методист и т.п.)."""
+    low = clean_inline(text).lower()
+    if not low:
+        return False
+    return any(marker in low for marker in FOOTER_MARKERS)
+
+
+def is_remote_lesson(subj: str, room: str) -> tuple[bool, bool]:
+    """Возвращает (is_remote, is_op) по аудитории 'ОП' или маркерам Д/О / дистанционно."""
+    is_op = room.strip().upper() == "ОП" or bool(OP_TOKEN_RE.search(subj))
+    is_do = bool(DO_TOKEN_RE.search(subj))
+    return (is_op or is_do), is_op
+
+
+def format_remote_title(subj: str, room: str) -> str:
+    """Явно отражает дистанционный формат в названии дисциплины, убирая лишний шум 'ОП'/'Д/О'."""
+    is_remote, is_op = is_remote_lesson(subj, room)
+    if not is_remote:
+        return subj
+
+    cleaned = subj
+    if is_op:
+        cleaned = re.sub(r"\(\s*оп\s*\)", "", cleaned, flags=re.IGNORECASE)
+        cleaned = OP_TOKEN_RE.sub("", cleaned)
+    cleaned = re.sub(r"\(\s*уc?ср\s+д/о\s*\)", "(УСР)", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\(\s*д/о\s*\)", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"(?<![а-яёa-z0-9])д/о(?![а-яёa-z0-9])", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" ,;-")
+    if not cleaned:
+        cleaned = subj
+
+    if "дистанцион" in cleaned.lower():
+        return cleaned
+    return f"{cleaned} (дистанционно, ОП)" if is_op else f"{cleaned} (дистанционно)"
 
 
 def parse_time_range(text: str) -> tuple[str, str] | None:
@@ -366,9 +424,11 @@ def classify_lesson(
     is_vert_merged: bool,
     is_bold: bool,
     group_count_in_block: int,
+    is_stream_wide: bool = False,
+    room: str = "",
 ) -> tuple[str, bool]:
     """
-    Определяет тип занятия ('lecture', 'seminar', 'credit', 'ksr', 'consult', 'sport')
+    Определяет тип занятия ('lecture', 'seminar', 'credit', 'ksr', 'consult', 'event', 'sport')
     и флаг отмены пары (True если 'не будет' / 'н/б' / 'отмен').
     """
     low = subj_text.lower()
@@ -377,6 +437,8 @@ def classify_lesson(
         for marker in ("не будет", "н/б", "отменен", "отмена")
     )
 
+    if "кураторск" in low or "информационный час" in low:
+        return "event", cancelled
     if "физическая культура" in low or "физкультура" in low or "физ.культура" in low:
         return "sport", cancelled
     if any(k in low for k in ("зачёт", "зачет", "экзамен", "диф.зачет", "дифф.зачет")):
@@ -390,6 +452,10 @@ def classify_lesson(
     if "лекц" in low:
         return "lecture", cancelled
 
+    # Общепоточная пара без номера группы в дистанционном формате (ОП / Д/О) — это лекция
+    if is_stream_wide and (is_remote_lesson(subj_text, room)[0] or is_vert_merged):
+        return "lecture", cancelled
+
     # Горизонтально/вертикально объединенные ячейки на весь поток или жирный шрифт — это лекции
     if is_vert_merged:
         return "lecture", cancelled
@@ -399,58 +465,54 @@ def classify_lesson(
     return "seminar", cancelled
 
 
-def extract_inline_time_entries(
-    subj_text: str,
-    teacher: str,
-    room: str,
-    link: str,
-) -> list[tuple[dict[str, Any], list[int] | None]]:
+def parse_inline_metadata(
+    line_text: str,
+    fallback_teacher: str,
+    fallback_room: str,
+) -> tuple[str, str, str, list[int] | None]:
     """
-    Разбирает внесетковые строки без номера группы (например:
-    '14.30-15.50 Физическая культура\\n17.20-18.40, 18.50-20.10 Русский язык ст.пр.Аникеева А.А. ауд.604').
-    Возвращает список (entry, target_groups | None).
+    Извлекает из встроенной строки (например '3 гр. Юридическая этика семинар ОП доц. Орехова Е.П.')
+    очищенное название предмета, преподавателя, аудиторию и список целевых групп.
     """
-    entries: list[tuple[dict[str, Any], list[int] | None]] = []
-    for raw_line in clean_text(subj_text).split("\n"):
-        ranges = list(TIME_RANGE_RE.finditer(raw_line))
-        if not ranges:
-            continue
-        tail = raw_line[ranges[-1].end():].strip(" ,;-")
-        if not tail:
-            tail = clean_inline(subj_text)
+    cleaned = clean_inline(line_text)
+    target_groups: list[int] | None = None
+    grp_matches = re.findall(r"(\d+(?:\s*,\s*\d+)*)\s*гр\.?", cleaned.lower())
+    if grp_matches:
+        parsed_nums = [int(x) for chunk in grp_matches for x in re.findall(r"\d+", chunk)]
+        valid_nums = [g for g in parsed_nums if 1 <= g <= 50]
+        if valid_nums:
+            target_groups = valid_nums
 
-        # Проверяем, указаны ли на строке конкретные группы (например '9 гр.' или '7,8 гр.')
-        target_groups: list[int] | None = None
-        grp_matches = re.findall(r"(\d+(?:\s*,\s*\d+)*)\s*гр\.?", tail.lower())
-        if grp_matches:
-            parsed_nums = [int(x) for chunk in grp_matches for x in re.findall(r"\d+", chunk)]
-            valid_nums = [g for g in parsed_nums if 1 <= g <= 50]
-            if valid_nums:
-                target_groups = valid_nums
+    room_out = fallback_room
+    if not room_out:
+        m_room = INLINE_ROOM_RE.search(cleaned)
+        if m_room:
+            room_out = normalize_room(m_room.group(1))
+            cleaned = (cleaned[:m_room.start()] + " " + cleaned[m_room.end():]).strip()
+        elif OP_TOKEN_RE.search(cleaned):
+            room_out = "ОП"
 
-        ltype, cancelled = classify_lesson(tail, False, False, 1)
-        for m in ranges:
-            pair = normalize_time_pair(m.group(1), m.group(2), m.group(3), m.group(4))
-            if not pair:
-                continue
-            s_t, e_t = pair
-            entries.append(
-                (
-                    {
-                        "n": match_bell_number(s_t, e_t),
-                        "s": s_t,
-                        "e": e_t,
-                        "subj": tail,
-                        "type": ltype,
-                        "t": teacher,
-                        "r": room,
-                        "url": link,
-                        "c": cancelled,
-                    },
-                    target_groups,
-                )
-            )
-    return entries
+    teacher_out = fallback_teacher
+    if not teacher_out:
+        m_teacher = INLINE_TEACHER_RE.search(cleaned)
+        if m_teacher:
+            teacher_out = clean_inline(m_teacher.group(0))
+            cleaned = (cleaned[:m_teacher.start()] + " " + cleaned[m_teacher.end():]).strip()
+
+    cleaned = re.sub(r"^\s*\d+(?:\s*,\s*\d+)*\s*гр\.?\s*", "", cleaned, flags=re.IGNORECASE)
+    if room_out or teacher_out:
+        cleaned = re.sub(
+            r"(?<![а-яёa-z0-9])(семинар|лекция)(?![а-яёa-z0-9])",
+            "",
+            cleaned,
+            flags=re.IGNORECASE,
+        )
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" ,;-")
+    if not cleaned:
+        cleaned = clean_inline(line_text)
+
+    cleaned = format_remote_title(cleaned, room_out)
+    return cleaned, teacher_out, room_out, target_groups
 
 
 def find_stream_blocks(sheet: xlrd.sheet.Sheet) -> list[dict[str, Any]]:
@@ -611,6 +673,12 @@ def parse_workbook(
                     continue
 
                 subj_rlo, subj_rhi, subj_clo, subj_chi = subj_bounds
+                if subj_clo <= c_day or is_footer_or_meta_text(subj_text):
+                    low_subj = subj_text.lower()
+                    if "декан" in low_subj or "методист" in low_subj:
+                        break
+                    continue
+
                 is_vert_merged = (subj_rhi - subj_rlo) >= 2
 
                 # Если ячейка объединена горизонтально на колонки преподавателя/аудитории,
@@ -656,47 +724,118 @@ def parse_workbook(
                         row_group = g_int
 
                 date_iso = current_date.isoformat()
+                has_inline_times = bool(TIME_RANGE_RE.search(subj_text))
 
-                # Вариант 1: строка без номера группы (общая для потока, например физкультура / русский язык)
-                if row_group is None:
+                # Вариант 1: строка без номера группы ИЛИ составная многострочная ячейка со встроенным временем
+                if row_group is None or has_inline_times:
                     if r != subj_rlo:
                         continue
-                    inline_entries = extract_inline_time_entries(subj_text, teacher, room, link)
-                    if not inline_entries and slot_time is not None:
-                        ltype, cancelled = classify_lesson(
-                            subj_text, is_vert_merged, is_bold, len(sorted_block_groups)
-                        )
-                        s_t, e_t = slot_time
-                        inline_entries = [
-                            (
-                                {
+
+                    cell_groups_set: set[int] = set()
+                    for rr in range(subj_rlo, subj_rhi):
+                        cg_val, cg_type, _ = get_merged_cell(sheet, merged_map, rr, c_group)
+                        cg_num: int | None = None
+                        if cg_type == xlrd.XL_CELL_NUMBER:
+                            cand = int(round(float(cg_val)))
+                            if 1 <= cand <= 50:
+                                cg_num = cand
+                        elif isinstance(cg_val, str) and cg_val.strip().isdigit():
+                            cand = int(cg_val.strip())
+                            if 1 <= cand <= 50:
+                                cg_num = cand
+                        if cg_num is not None and (not block_groups or cg_num in block_groups):
+                            cell_groups_set.add(cg_num)
+                    cell_groups = sorted(cell_groups_set) if cell_groups_set else sorted_block_groups
+
+                    subj_lines = [
+                        ln for ln in subj_text.split("\n")
+                        if ln.strip() and not is_footer_or_meta_text(ln)
+                    ]
+                    is_single_line = len(subj_lines) == 1
+
+                    for raw_line in subj_lines:
+                        ranges = list(TIME_RANGE_RE.finditer(raw_line))
+                        if ranges:
+                            tail = raw_line[ranges[-1].end():].strip(" ,;-") or raw_line
+                            subj_out, t_out, r_out, target_groups = parse_inline_metadata(
+                                tail, teacher, room
+                            )
+                            ltype, cancelled = classify_lesson(
+                                tail,
+                                False,
+                                is_bold and not target_groups and is_single_line,
+                                len(cell_groups),
+                                is_stream_wide=(target_groups is None),
+                                room=r_out,
+                            )
+                            targets = (
+                                [g for g in target_groups if (not block_groups or g in block_groups)]
+                                if target_groups
+                                else cell_groups
+                            )
+                            for m in ranges:
+                                pair = normalize_time_pair(
+                                    m.group(1), m.group(2), m.group(3), m.group(4)
+                                )
+                                if not pair:
+                                    continue
+                                s_t, e_t = pair
+                                entry = {
                                     "n": match_bell_number(s_t, e_t),
                                     "s": s_t,
                                     "e": e_t,
-                                    "subj": clean_inline(subj_text),
+                                    "subj": subj_out,
                                     "type": ltype,
-                                    "t": teacher,
-                                    "r": room,
+                                    "t": t_out,
+                                    "r": r_out,
                                     "url": link,
                                     "c": cancelled,
-                                },
-                                None,
+                                }
+                                for g_num in targets:
+                                    _add_lesson(
+                                        f"{course}-{g_num}",
+                                        date_iso,
+                                        entry,
+                                        schedules,
+                                        seen_keys,
+                                    )
+                        elif slot_time is not None:
+                            subj_out, t_out, r_out, target_groups = parse_inline_metadata(
+                                raw_line, teacher, room
                             )
-                        ]
-                    for entry, target_groups in inline_entries:
-                        targets = (
-                            [g for g in target_groups if g in block_groups]
-                            if target_groups
-                            else sorted_block_groups
-                        )
-                        for g_num in targets:
-                            _add_lesson(
-                                f"{course}-{g_num}",
-                                date_iso,
-                                entry,
-                                schedules,
-                                seen_keys,
+                            ltype, cancelled = classify_lesson(
+                                raw_line,
+                                is_vert_merged and is_single_line,
+                                is_bold and is_single_line,
+                                len(cell_groups),
+                                is_stream_wide=(row_group is None and target_groups is None),
+                                room=r_out,
                             )
+                            targets = (
+                                [g for g in target_groups if (not block_groups or g in block_groups)]
+                                if target_groups
+                                else cell_groups
+                            )
+                            s_t, e_t = slot_time
+                            entry = {
+                                "n": match_bell_number(s_t, e_t),
+                                "s": s_t,
+                                "e": e_t,
+                                "subj": subj_out,
+                                "type": ltype,
+                                "t": t_out,
+                                "r": r_out,
+                                "url": link,
+                                "c": cancelled,
+                            }
+                            for g_num in targets:
+                                _add_lesson(
+                                    f"{course}-{g_num}",
+                                    date_iso,
+                                    entry,
+                                    schedules,
+                                    seen_keys,
+                                )
                     continue
 
                 # Вариант 2: обычная строка конкретной группы (или строка внутри общей вертикальной лекции)
@@ -722,14 +861,20 @@ def parse_workbook(
 
                 s_t, e_t = effective_time
                 ltype, cancelled = classify_lesson(
-                    subj_inline, is_vert_merged, is_bold, len(sorted_block_groups)
+                    subj_inline,
+                    is_vert_merged,
+                    is_bold,
+                    len(sorted_block_groups),
+                    is_stream_wide=False,
+                    room=room,
                 )
+                subj_out = format_remote_title(subj_inline, room)
 
                 entry = {
                     "n": match_bell_number(s_t, e_t),
                     "s": s_t,
                     "e": e_t,
-                    "subj": subj_inline,
+                    "subj": subj_out,
                     "type": ltype,
                     "t": teacher,
                     "r": room,
