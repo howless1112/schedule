@@ -33,7 +33,20 @@ jobs:
         run: pip install -r requirements.txt
 
       - name: Run schedule parser
-        run: python parser.py
+        env:
+          BSU_PROXY_URL: ${{ secrets.BSU_PROXY_URL }}
+        run: |
+          set +e
+          python parser.py
+          EXIT_CODE=$?
+          set -e
+          if [ "$EXIT_CODE" -ne 0 ]; then
+            if [ -z "$BSU_PROXY_URL" ]; then
+              echo "::notice::law.bsu.by is unreachable from GitHub Actions IPs without BSU_PROXY_URL; skipping cloud scrape (local auto-updater handles updates)."
+              exit 0
+            fi
+            exit "$EXIT_CODE"
+          fi
 
       - name: Check for schedule changes
         id: check

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -85,6 +86,7 @@ DATE_STR_RE = re.compile(r"^(\d{1,2})[.,](\d{1,2})(?:[.,](\d{2,4}))?$")
 
 
 _FORCE_URLLIB = False
+PROXY_URL = os.environ.get("BSU_PROXY_URL", "").strip()
 
 
 def create_session() -> requests.Session:
@@ -93,36 +95,51 @@ def create_session() -> requests.Session:
     adapter = HTTPAdapter(max_retries=retries)
     session.mount("https://", adapter)
     session.mount("http://", adapter)
+    if PROXY_URL:
+        session.proxies.update({"http": PROXY_URL, "https": PROXY_URL})
+        print("[parser] Proxy enabled via BSU_PROXY_URL")
     return session
 
 
 def _fetch_urllib(url: str) -> bytes:
     req = urllib.request.Request(url, headers={"User-Agent": HEADERS["User-Agent"]})
+    handlers: list[urllib.request.BaseHandler] = []
+    if PROXY_URL.lower().startswith(("http://", "https://")):
+        handlers.append(urllib.request.ProxyHandler({"http": PROXY_URL, "https": PROXY_URL}))
+
+    opener = urllib.request.build_opener(*handlers)
     try:
-        with urllib.request.urlopen(req, timeout=30) as r:
+        with opener.open(req, timeout=30) as r:
             return r.read()
     except Exception:
         ctx = ssl._create_unverified_context()
-        with urllib.request.urlopen(req, timeout=30, context=ctx) as r:
+        opener_unverified = urllib.request.build_opener(
+            *handlers, urllib.request.HTTPSHandler(context=ctx)
+        )
+        with opener_unverified.open(req, timeout=30) as r:
             return r.read()
 
 
 def fetch_bytes(session: requests.Session, url: str) -> bytes:
-    """Скачивает ресурс по URL с проверкой SSL и мгновенным переключением на urllib при таймауте."""
+    """Скачивает ресурс по URL с проверкой SSL, поддержкой прокси и fallback через urllib."""
     global _FORCE_URLLIB
-    if _FORCE_URLLIB:
+    is_socks_proxy = PROXY_URL.lower().startswith("socks")
+
+    if _FORCE_URLLIB and not is_socks_proxy:
         return _fetch_urllib(url)
 
     try:
-        resp = session.get(url, headers=HEADERS, timeout=(8, 30), verify=True)
+        resp = session.get(url, headers=HEADERS, timeout=(10, 30), verify=True)
         resp.raise_for_status()
         return resp.content
     except requests.exceptions.SSLError:
         urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
-        resp = session.get(url, headers=HEADERS, timeout=(8, 30), verify=False)
+        resp = session.get(url, headers=HEADERS, timeout=(10, 30), verify=False)
         resp.raise_for_status()
         return resp.content
     except requests.exceptions.RequestException:
+        if is_socks_proxy:
+            raise
         _FORCE_URLLIB = True
         return _fetch_urllib(url)
 
