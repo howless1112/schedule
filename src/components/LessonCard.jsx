@@ -1,5 +1,8 @@
-import { Clock, ExternalLink, MapPin, Monitor, User } from 'lucide-react';
+import { Clock, ExternalLink, MapPin, Monitor, StickyNote, User } from 'lucide-react';
 import { formatMinutes } from '../utils/time';
+import { hapticSelection, openExternalLink } from '../utils/telegram';
+
+const EDULAW_URL = 'https://edulaw.bsu.by/';
 
 const TYPE_META = {
   lecture: {
@@ -46,7 +49,14 @@ const TYPE_META = {
   },
 };
 
-export default function LessonCard({ lesson, liveState, index }) {
+export default function LessonCard({
+  lesson,
+  liveState,
+  index,
+  noteText = '',
+  onOpenNote,
+  onSelectTeacher,
+}) {
   const typeInfo = TYPE_META[lesson.type] || TYPE_META.seminar;
   const isLive = liveState?.status === 'live';
   const isNext = liveState?.status === 'next';
@@ -102,48 +112,72 @@ export default function LessonCard({ lesson, liveState, index }) {
           )}
         </div>
 
-        {/* Правая колонка: статус, бейдж типа, предмет, аудитория и преподаватель */}
+        {/* Правая колонка: статус, бейдж типа, предмет, аудитория, преподаватель и заметка */}
         <div className="flex-1 min-w-0">
-          <div className="flex flex-wrap items-center gap-1.5 mb-1.5">
-            <span
-              className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold"
-              style={{
-                backgroundColor: isCancelled
-                  ? 'color-mix(in srgb, var(--tg-theme-hint-color) 16%, transparent)'
-                  : typeInfo.badgeBg,
-                color: isCancelled ? 'var(--tg-theme-hint-color)' : typeInfo.badgeText,
-              }}
-            >
-              {isCancelled ? 'Отменено' : typeInfo.label}
-            </span>
-
-            {isLive && (
+          <div className="flex items-start justify-between gap-2 mb-1.5">
+            <div className="flex flex-wrap items-center gap-1.5 min-w-0">
               <span
-                className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-semibold"
+                className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold"
                 style={{
-                  backgroundColor: 'color-mix(in srgb, var(--tg-theme-button-color) 16%, transparent)',
-                  color: 'var(--tg-theme-button-color)',
+                  backgroundColor: isCancelled
+                    ? 'color-mix(in srgb, var(--tg-theme-hint-color) 16%, transparent)'
+                    : typeInfo.badgeBg,
+                  color: isCancelled ? 'var(--tg-theme-hint-color)' : typeInfo.badgeText,
                 }}
               >
+                {isCancelled ? 'Отменено' : typeInfo.label}
+              </span>
+
+              {isLive && (
                 <span
-                  className="w-1.5 h-1.5 rounded-full animate-live-dot"
-                  style={{ backgroundColor: 'var(--tg-theme-button-color)' }}
-                />
-                Идет сейчас · ещё {formatMinutes(liveState.minutesLeft)}
-              </span>
-            )}
+                  className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-semibold"
+                  style={{
+                    backgroundColor: 'color-mix(in srgb, var(--tg-theme-button-color) 16%, transparent)',
+                    color: 'var(--tg-theme-button-color)',
+                  }}
+                >
+                  <span
+                    className="w-1.5 h-1.5 rounded-full animate-live-dot"
+                    style={{ backgroundColor: 'var(--tg-theme-button-color)' }}
+                  />
+                  Идет сейчас · ещё {formatMinutes(liveState.minutesLeft)}
+                </span>
+              )}
 
-            {isNext && (
-              <span
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold"
+              {isNext && (
+                <span
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold"
+                  style={{
+                    backgroundColor: 'color-mix(in srgb, var(--tg-theme-button-color) 12%, transparent)',
+                    color: 'var(--tg-theme-button-color)',
+                  }}
+                >
+                  <Clock className="w-3 h-3" />
+                  Следующая через {formatMinutes(liveState.minutesUntil)}
+                </span>
+              )}
+            </div>
+
+            {onOpenNote && (
+              <button
+                type="button"
+                onClick={() => {
+                  hapticSelection();
+                  onOpenNote(lesson);
+                }}
+                aria-label={noteText ? 'Редактировать заметку' : 'Добавить заметку'}
+                className="w-7 h-7 -mr-1 -mt-0.5 rounded-full flex items-center justify-center shrink-0 transition-transform active:scale-90"
                 style={{
-                  backgroundColor: 'color-mix(in srgb, var(--tg-theme-button-color) 12%, transparent)',
-                  color: 'var(--tg-theme-button-color)',
+                  backgroundColor: noteText
+                    ? 'color-mix(in srgb, var(--tg-theme-button-color) 15%, transparent)'
+                    : 'transparent',
+                  color: noteText
+                    ? 'var(--tg-theme-button-color)'
+                    : 'var(--tg-theme-hint-color)',
                 }}
               >
-                <Clock className="w-3 h-3" />
-                Следующая через {formatMinutes(liveState.minutesUntil)}
-              </span>
+                <StickyNote className="w-3.5 h-3.5" />
+              </button>
             )}
           </div>
 
@@ -162,10 +196,19 @@ export default function LessonCard({ lesson, liveState, index }) {
             >
               {lesson.r && (
                 lesson.r.toUpperCase() === 'ОП' ? (
-                  <span className="inline-flex items-center gap-1 font-medium">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      hapticSelection();
+                      openExternalLink(EDULAW_URL);
+                    }}
+                    className="inline-flex items-center gap-1 font-medium underline-offset-2 hover:underline active:opacity-75"
+                    style={{ color: 'var(--tg-theme-link-color)' }}
+                  >
                     <Monitor className="w-3.5 h-3.5 shrink-0" />
                     <span>Дистанционно (ОП)</span>
-                  </span>
+                    <ExternalLink className="w-3 h-3 shrink-0" />
+                  </button>
                 ) : (
                   <span className="inline-flex items-center gap-1 font-medium">
                     <MapPin className="w-3.5 h-3.5 shrink-0" />
@@ -175,25 +218,62 @@ export default function LessonCard({ lesson, liveState, index }) {
               )}
 
               {lesson.t && (
-                <span className="inline-flex items-center gap-1 min-w-0">
-                  <User className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">{lesson.t}</span>
-                </span>
+                onSelectTeacher ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      hapticSelection();
+                      onSelectTeacher(lesson.t);
+                    }}
+                    className="inline-flex items-center gap-1 min-w-0 underline-offset-2 hover:underline active:opacity-75"
+                    style={{ color: 'var(--tg-theme-hint-color)' }}
+                  >
+                    <User className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">{lesson.t}</span>
+                  </button>
+                ) : (
+                  <span className="inline-flex items-center gap-1 min-w-0">
+                    <User className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">{lesson.t}</span>
+                  </span>
+                )
               )}
 
               {lesson.url && (
-                <a
-                  href={lesson.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
+                <button
+                  type="button"
+                  onClick={() => {
+                    hapticSelection();
+                    openExternalLink(lesson.url);
+                  }}
                   className="inline-flex items-center gap-1 font-medium underline-offset-2 hover:underline"
                   style={{ color: 'var(--tg-theme-link-color)' }}
                 >
                   <ExternalLink className="w-3.5 h-3.5 shrink-0" />
                   <span>Подключиться</span>
-                </a>
+                </button>
               )}
             </div>
+          )}
+
+          {/* Превью сохранённой заметки */}
+          {noteText && (
+            <button
+              type="button"
+              onClick={() => {
+                hapticSelection();
+                onOpenNote?.(lesson);
+              }}
+              className="mt-2.5 w-full text-left rounded-xl px-2.5 py-2 text-[12.5px] leading-snug border-l-2 transition-opacity active:opacity-75"
+              style={{
+                borderColor: 'var(--tg-theme-button-color)',
+                backgroundColor:
+                  'color-mix(in srgb, var(--tg-theme-button-color) 10%, var(--tg-theme-bg-color))',
+                color: 'var(--tg-theme-text-color)',
+              }}
+            >
+              {noteText}
+            </button>
           )}
 
           {/* Прогресс-бар текущей пары */}

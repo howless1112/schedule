@@ -6,6 +6,10 @@ import LessonCard from './components/LessonCard';
 import SkeletonList from './components/SkeletonList';
 import EmptyState from './components/EmptyState';
 import FooterBar from './components/FooterBar';
+import BottomNav from './components/BottomNav';
+import NoteSheet from './components/NoteSheet';
+import TeacherSearch from './components/TeacherSearch';
+import UsefulLinks from './components/UsefulLinks';
 import {
   hapticSelection,
   initTelegram,
@@ -13,6 +17,7 @@ import {
   saveSelectedGroup,
 } from './utils/telegram';
 import { fetchScheduleData, readCachedSchedule } from './utils/storage';
+import { loadNotes, makeNoteKey, saveNotes } from './utils/notes';
 import {
   computeDayLiveStates,
   formatHumanDate,
@@ -21,6 +26,12 @@ import {
   getMondayIso,
   toIsoDate,
 } from './utils/time';
+
+const TAB_HEADERS = {
+  schedule: 'Расписание',
+  teachers: 'Преподаватели',
+  links: 'Полезное',
+};
 
 export default function App() {
   const [scheduleData, setScheduleData] = useState(() => readCachedSchedule());
@@ -33,18 +44,27 @@ export default function App() {
   const [isGroupResolved, setIsGroupResolved] = useState(false);
   const [isPickingGroup, setIsPickingGroup] = useState(false);
 
+  const [activeTab, setActiveTab] = useState('schedule');
+  const [focusedTeacherName, setFocusedTeacherName] = useState(null);
+
+  const [notesMap, setNotesMap] = useState({});
+  const [editingNote, setEditingNote] = useState(null);
+
   const [selectedDateIso, setSelectedDateIso] = useState(() => getDefaultSelectedIso());
   const [mondayIso, setMondayIso] = useState(() => getMondayIso(getDefaultSelectedIso()));
   const [minskNow, setMinskNow] = useState(() => getMinskNow());
 
-  // Инициализация Telegram WebApp и загрузка сохраненной группы
+  // Инициализация Telegram WebApp, восстановление группы и заметок
   useEffect(() => {
     initTelegram();
     let mounted = true;
-    loadSavedGroup().then((saved) => {
+    Promise.all([loadSavedGroup(), loadNotes()]).then(([savedGroup, savedNotes]) => {
       if (!mounted) return;
-      if (saved?.id) {
-        setSelectedGroup(saved);
+      if (savedGroup?.id) {
+        setSelectedGroup(savedGroup);
+      }
+      if (savedNotes) {
+        setNotesMap(savedNotes);
       }
       setIsGroupResolved(true);
     });
@@ -104,7 +124,6 @@ export default function App() {
     return computeDayLiveStates(dayLessons, selectedDateIso, minskNow);
   }, [dayLessons, selectedDateIso, minskNow]);
 
-  // Ближайший учебный день после выбранной даты (для кнопки быстрого перехода)
   const nextStudyDateIso = useMemo(() => {
     const dates = Object.keys(groupSchedule).sort();
     return (
@@ -115,6 +134,11 @@ export default function App() {
       ) || null
     );
   }, [groupSchedule, selectedDateIso]);
+
+  const groupNotesCount = useMemo(() => {
+    if (!selectedGroup?.id) return 0;
+    return Object.values(notesMap).filter((n) => n?.groupId === selectedGroup.id).length;
+  }, [notesMap, selectedGroup]);
 
   const handleSelectGroup = (groupObj) => {
     setSelectedGroup(groupObj);
@@ -129,7 +153,6 @@ export default function App() {
 
   const handleChangeWeek = (newMondayIso) => {
     setMondayIso(newMondayIso);
-    // Сохраняем тот же день недели при переключении недели
     const currentDayOffset = Math.max(
       0,
       Math.min(
@@ -151,7 +174,46 @@ export default function App() {
     setMondayIso(getMondayIso(target));
   };
 
-  // Пока не восстановили группу и не загрузили курсы при первом холодном старте
+  const handleOpenNote = (lesson) => {
+    if (!selectedGroup?.id) return;
+    const key = makeNoteKey(selectedGroup.id, selectedDateIso, lesson);
+    setEditingNote({ key, lesson, dateIso: selectedDateIso });
+  };
+
+  const handleSaveNote = (text) => {
+    if (!editingNote || !selectedGroup?.id) return;
+    const next = {
+      ...notesMap,
+      [editingNote.key]: {
+        text,
+        dateIso: editingNote.dateIso,
+        start: editingNote.lesson.s,
+        subj: editingNote.lesson.subj,
+        groupId: selectedGroup.id,
+        updatedAt: Date.now(),
+      },
+    };
+    setNotesMap(saveNotes(next));
+    setEditingNote(null);
+  };
+
+  const handleDeleteNote = () => {
+    if (!editingNote) return;
+    const next = { ...notesMap };
+    delete next[editingNote.key];
+    setNotesMap(saveNotes(next));
+    setEditingNote(null);
+  };
+
+  const handleJumpToTeacher = (teacherName) => {
+    setFocusedTeacherName(teacherName);
+    setActiveTab('teachers');
+  };
+
+  const handleClearInitialTeacher = useCallback(() => {
+    setFocusedTeacherName(null);
+  }, []);
+
   if (!isGroupResolved || (isLoading && !scheduleData)) {
     return (
       <div className="min-h-screen px-4 pt-5 pb-8 max-w-lg mx-auto">
@@ -165,7 +227,6 @@ export default function App() {
     );
   }
 
-  // Ошибка без кэша
   if (!scheduleData && loadError) {
     return (
       <div className="min-h-screen px-4 flex flex-col items-center justify-center text-center max-w-lg mx-auto">
@@ -200,7 +261,6 @@ export default function App() {
     );
   }
 
-  // Онбординг или экран смены группы
   if (!selectedGroup || isPickingGroup) {
     return (
       <Onboarding
@@ -216,12 +276,12 @@ export default function App() {
   const isOnDefaultToday = selectedDateIso === defaultTodayIso;
 
   return (
-    <div className="min-h-screen flex flex-col px-4 pt-3.5 pb-6 max-w-lg mx-auto animate-view-fade">
+    <div className="min-h-screen flex flex-col px-4 pt-3.5 pb-24 max-w-lg mx-auto animate-view-fade">
       {/* Шапка */}
       <header className="flex items-center justify-between gap-2 mb-4">
         <div className="min-w-0">
           <h1 className="text-[20px] font-bold tracking-tight leading-tight">
-            Расписание
+            {TAB_HEADERS[activeTab]}
           </h1>
           <p
             className="text-[12.5px] truncate mt-0.5"
@@ -254,88 +314,143 @@ export default function App() {
         </button>
       </header>
 
-      {/* Горизонтальный календарь */}
-      <section className="mb-4">
-        <WeekCalendar
-          mondayIso={mondayIso}
-          selectedDateIso={selectedDateIso}
-          todayIso={todayIso}
-          groupSchedule={groupSchedule}
-          onSelectDate={handleSelectDate}
-          onChangeWeek={handleChangeWeek}
-        />
-      </section>
+      {activeTab === 'schedule' && (
+        <>
+          {/* Горизонтальный календарь */}
+          <section className="mb-4">
+            <WeekCalendar
+              mondayIso={mondayIso}
+              selectedDateIso={selectedDateIso}
+              todayIso={todayIso}
+              groupSchedule={groupSchedule}
+              onSelectDate={handleSelectDate}
+              onChangeWeek={handleChangeWeek}
+            />
+          </section>
 
-      {/* Заголовок выбранного дня и кнопка "Сегодня" */}
-      <div className="flex items-center justify-between gap-2 mb-3 px-0.5">
-        <div className="flex items-center gap-2 min-w-0">
-          <h2 className="text-[15px] font-semibold truncate">
-            {formatHumanDate(selectedDateIso)}
-          </h2>
-          {selectedDateIso === todayIso && (
-            <span
-              className="text-[11px] font-semibold px-2 py-0.5 rounded-full shrink-0"
-              style={{
-                backgroundColor:
-                  'color-mix(in srgb, var(--tg-theme-button-color) 14%, transparent)',
-                color: 'var(--tg-theme-button-color)',
-              }}
-            >
-              Сегодня
-            </span>
-          )}
-        </div>
+          {/* Заголовок выбранного дня и кнопка "Сегодня" */}
+          <div className="flex items-center justify-between gap-2 mb-3 px-0.5">
+            <div className="flex items-center gap-2 min-w-0">
+              <h2 className="text-[15px] font-semibold truncate">
+                {formatHumanDate(selectedDateIso)}
+              </h2>
+              {selectedDateIso === todayIso && (
+                <span
+                  className="text-[11px] font-semibold px-2 py-0.5 rounded-full shrink-0"
+                  style={{
+                    backgroundColor:
+                      'color-mix(in srgb, var(--tg-theme-button-color) 14%, transparent)',
+                    color: 'var(--tg-theme-button-color)',
+                  }}
+                >
+                  Сегодня
+                </span>
+              )}
+            </div>
 
-        {!isOnDefaultToday && (
-          <button
-            type="button"
-            onClick={handleJumpToday}
-            className="inline-flex items-center gap-1 text-[12.5px] font-semibold shrink-0 px-2.5 py-1 rounded-full active:scale-95 transition-transform"
-            style={{
-              color: 'var(--tg-theme-button-color)',
-              backgroundColor:
-                'color-mix(in srgb, var(--tg-theme-button-color) 10%, transparent)',
-            }}
-          >
-            <Calendar className="w-3.5 h-3.5" />
-            <span>К сегодня</span>
-          </button>
-        )}
-      </div>
-
-      {/* Список занятий */}
-      <main className="flex-1">
-        {isLoading ? (
-          <SkeletonList />
-        ) : dayLessons.length === 0 ? (
-          <EmptyState
-            nextStudyDateLabel={
-              nextStudyDateIso ? formatHumanDate(nextStudyDateIso) : null
-            }
-            onJumpToNext={
-              nextStudyDateIso ? () => handleSelectDate(nextStudyDateIso) : null
-            }
-          />
-        ) : (
-          <div key={selectedDateIso} className="space-y-3">
-            {dayLessons.map((lesson, idx) => (
-              <LessonCard
-                key={`${selectedDateIso}-${lesson.s}-${lesson.subj}-${idx}`}
-                lesson={lesson}
-                liveState={liveStates[idx]}
-                index={idx}
-              />
-            ))}
+            {!isOnDefaultToday && (
+              <button
+                type="button"
+                onClick={handleJumpToday}
+                className="inline-flex items-center gap-1 text-[12.5px] font-semibold shrink-0 px-2.5 py-1 rounded-full active:scale-95 transition-transform"
+                style={{
+                  color: 'var(--tg-theme-button-color)',
+                  backgroundColor:
+                    'color-mix(in srgb, var(--tg-theme-button-color) 10%, transparent)',
+                }}
+              >
+                <Calendar className="w-3.5 h-3.5" />
+                <span>К сегодня</span>
+              </button>
+            )}
           </div>
-        )}
-      </main>
 
-      {/* Нижняя плашка последнего обновления */}
-      <FooterBar
-        updatedAt={scheduleData?.meta?.updatedAt}
-        fromCache={fromCache}
-        isRefreshing={isRefreshing}
-        onRefresh={() => loadSchedule(true)}
+          {/* Список занятий */}
+          <main className="flex-1">
+            {isLoading ? (
+              <SkeletonList />
+            ) : dayLessons.length === 0 ? (
+              <EmptyState
+                nextStudyDateLabel={
+                  nextStudyDateIso ? formatHumanDate(nextStudyDateIso) : null
+                }
+                onJumpToNext={
+                  nextStudyDateIso ? () => handleSelectDate(nextStudyDateIso) : null
+                }
+              />
+            ) : (
+              <div key={selectedDateIso} className="space-y-3">
+                {dayLessons.map((lesson, idx) => {
+                  const noteKey = makeNoteKey(selectedGroup.id, selectedDateIso, lesson);
+                  return (
+                    <LessonCard
+                      key={`${selectedDateIso}-${lesson.s}-${lesson.subj}-${idx}`}
+                      lesson={lesson}
+                      liveState={liveStates[idx]}
+                      index={idx}
+                      noteText={notesMap[noteKey]?.text || ''}
+                      onOpenNote={handleOpenNote}
+                      onSelectTeacher={handleJumpToTeacher}
+                    />
+                  );
+                })}
+              </div>
+            )}
+          </main>
+
+          {/* Нижняя плашка последнего обновления */}
+          <FooterBar
+            updatedAt={scheduleData?.meta?.updatedAt}
+            fromCache={fromCache}
+            isRefreshing={isRefreshing}
+            onRefresh={() => loadSchedule(true)}
+          />
+        </>
+      )}
+
+      {activeTab === 'teachers' && (
+        <main className="flex-1">
+          <TeacherSearch
+            scheduleData={scheduleData}
+            selectedGroupId={selectedGroup.id}
+            minskNow={minskNow}
+            initialTeacherName={focusedTeacherName}
+            onClearInitialTeacher={handleClearInitialTeacher}
+          />
+        </main>
+      )}
+
+      {activeTab === 'links' && (
+        <main className="flex-1">
+          <UsefulLinks
+            bells={scheduleData?.meta?.bells || []}
+            notesMap={notesMap}
+            selectedGroupId={selectedGroup.id}
+            minskNow={minskNow}
+            onJumpToDate={(dateIso) => {
+              handleSelectDate(dateIso);
+              setActiveTab('schedule');
+            }}
+          />
+        </main>
+      )}
+
+      {/* Шторка редактирования заметки */}
+      {editingNote && (
+        <NoteSheet
+          target={editingNote}
+          existingText={notesMap[editingNote.key]?.text || ''}
+          onSave={handleSaveNote}
+          onDelete={handleDeleteNote}
+          onClose={() => setEditingNote(null)}
+        />
+      )}
+
+      {/* Нижняя панель навигации */}
+      <BottomNav
+        activeTab={activeTab}
+        notesCount={groupNotesCount}
+        onChangeTab={setActiveTab}
       />
     </div>
   );

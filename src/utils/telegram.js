@@ -1,5 +1,4 @@
-const CLOUD_KEY = 'bsu_law_selected_group_v1';
-const LOCAL_KEY = 'bsu_law_selected_group_v1';
+const GROUP_STORAGE_KEY = 'bsu_law_selected_group_v1';
 
 export function getTelegramWebApp() {
   return typeof window !== 'undefined' ? window.Telegram?.WebApp ?? null : null;
@@ -48,53 +47,61 @@ export function hapticSuccess() {
   }
 }
 
-export async function loadSavedGroup() {
-  let localVal = null;
+export function openExternalLink(url) {
+  if (!url) return;
+  const tg = getTelegramWebApp();
+  if (tg && typeof tg.openLink === 'function') {
+    try {
+      tg.openLink(url, { try_instant_view: false });
+      return;
+    } catch {
+      // fallback на window.open
+    }
+  }
+  window.open(url, '_blank', 'noopener,noreferrer');
+}
+
+export async function cloudGetRaw(key) {
+  let localRaw = null;
   try {
-    const raw = localStorage.getItem(LOCAL_KEY);
-    if (raw) localVal = JSON.parse(raw);
+    localRaw = localStorage.getItem(key);
   } catch {
-    localVal = null;
+    localRaw = null;
   }
 
   const tg = getTelegramWebApp();
   if (tg?.CloudStorage && typeof tg.CloudStorage.getItem === 'function') {
     try {
-      const cloudVal = await new Promise((resolve) => {
+      const cloudRaw = await new Promise((resolve) => {
         const timer = setTimeout(() => resolve(null), 1200);
-        tg.CloudStorage.getItem(CLOUD_KEY, (err, value) => {
+        tg.CloudStorage.getItem(key, (err, value) => {
           clearTimeout(timer);
           if (err || !value) {
             resolve(null);
             return;
           }
-          try {
-            resolve(JSON.parse(value));
-          } catch {
-            resolve(null);
-          }
+          resolve(value);
         });
       });
-      if (cloudVal?.id) {
+      if (cloudRaw) {
         try {
-          localStorage.setItem(LOCAL_KEY, JSON.stringify(cloudVal));
+          localStorage.setItem(key, cloudRaw);
         } catch {
           // noop
         }
-        return cloudVal;
+        return cloudRaw;
       }
     } catch {
       // fallback на localStorage
     }
   }
 
-  return localVal;
+  return localRaw;
 }
 
-export function saveSelectedGroup(groupObj) {
-  const serialized = JSON.stringify(groupObj);
+export function cloudSetRaw(key, value) {
   try {
-    localStorage.setItem(LOCAL_KEY, serialized);
+    localStorage.setItem(key, value);
   } catch {
     // noop
   }
@@ -102,9 +109,24 @@ export function saveSelectedGroup(groupObj) {
   const tg = getTelegramWebApp();
   if (tg?.CloudStorage && typeof tg.CloudStorage.setItem === 'function') {
     try {
-      tg.CloudStorage.setItem(CLOUD_KEY, serialized);
+      tg.CloudStorage.setItem(key, value);
     } catch {
       // noop
     }
   }
+}
+
+export async function loadSavedGroup() {
+  const raw = await cloudGetRaw(GROUP_STORAGE_KEY);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed?.id ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveSelectedGroup(groupObj) {
+  cloudSetRaw(GROUP_STORAGE_KEY, JSON.stringify(groupObj));
 }
