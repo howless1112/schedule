@@ -1,9 +1,8 @@
-import { CalendarDays, Compass, UserSearch } from 'lucide-react';
+import { CalendarDays, Compass } from 'lucide-react';
 import { hapticSelection } from '../utils/telegram';
 
 const TABS = [
   { id: 'schedule', label: 'Расписание', Icon: CalendarDays },
-  { id: 'teachers', label: 'Преподаватели', Icon: UserSearch },
   { id: 'links', label: 'Ссылки', Icon: Compass },
 ];
 
@@ -17,7 +16,7 @@ export default function BottomNav({ activeTab, notesCount = 0, onChangeTab }) {
         paddingBottom: 'env(safe-area-inset-bottom, 0px)',
       }}
     >
-      <div className="max-w-lg mx-auto grid grid-cols-3 px-2 py-1.5">
+      <div className="max-w-lg mx-auto grid grid-cols-2 px-2 py-1.5">
         {TABS.map(({ id, label, Icon }) => {
           const active = activeTab === id;
           return (

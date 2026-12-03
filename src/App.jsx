@@ -8,7 +8,6 @@ import EmptyState from './components/EmptyState';
 import FooterBar from './components/FooterBar';
 import BottomNav from './components/BottomNav';
 import NoteSheet from './components/NoteSheet';
-import TeacherSearch from './components/TeacherSearch';
 import UsefulLinks from './components/UsefulLinks';
 import {
   hapticSelection,
@@ -29,7 +28,6 @@ import {
 
 const TAB_HEADERS = {
   schedule: 'Расписание',
-  teachers: 'Преподаватели',
   links: 'Полезное',
 };
 
@@ -45,7 +43,6 @@ export default function App() {
   const [isPickingGroup, setIsPickingGroup] = useState(false);
 
   const [activeTab, setActiveTab] = useState('schedule');
-  const [focusedTeacherName, setFocusedTeacherName] = useState(null);
 
   const [notesMap, setNotesMap] = useState({});
   const [editingNote, setEditingNote] = useState(null);
@@ -204,15 +201,6 @@ export default function App() {
     setNotesMap(saveNotes(next));
     setEditingNote(null);
   };
-
-  const handleJumpToTeacher = (teacherName) => {
-    setFocusedTeacherName(teacherName);
-    setActiveTab('teachers');
-  };
-
-  const handleClearInitialTeacher = useCallback(() => {
-    setFocusedTeacherName(null);
-  }, []);
 
   if (!isGroupResolved || (isLoading && !scheduleData)) {
     return (
@@ -390,7 +378,6 @@ export default function App() {
                       index={idx}
                       noteText={notesMap[noteKey]?.text || ''}
                       onOpenNote={handleOpenNote}
-                      onSelectTeacher={handleJumpToTeacher}
                     />
                   );
                 })}
@@ -406,18 +393,6 @@ export default function App() {
             onRefresh={() => loadSchedule(true)}
           />
         </>
-      )}
-
-      {activeTab === 'teachers' && (
-        <main className="flex-1">
-          <TeacherSearch
-            scheduleData={scheduleData}
-            selectedGroupId={selectedGroup.id}
-            minskNow={minskNow}
-            initialTeacherName={focusedTeacherName}
-            onClearInitialTeacher={handleClearInitialTeacher}
-          />
-        </main>
       )}
 
       {activeTab === 'links' && (

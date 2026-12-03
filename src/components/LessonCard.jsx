@@ -55,7 +55,6 @@ export default function LessonCard({
   index,
   noteText = '',
   onOpenNote,
-  onSelectTeacher,
 }) {
   const typeInfo = TYPE_META[lesson.type] || TYPE_META.seminar;
   const isLive = liveState?.status === 'live';
@@ -218,25 +217,10 @@ export default function LessonCard({
               )}
 
               {lesson.t && (
-                onSelectTeacher ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      hapticSelection();
-                      onSelectTeacher(lesson.t);
-                    }}
-                    className="inline-flex items-center gap-1 min-w-0 underline-offset-2 hover:underline active:opacity-75"
-                    style={{ color: 'var(--tg-theme-hint-color)' }}
-                  >
-                    <User className="w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate">{lesson.t}</span>
-                  </button>
-                ) : (
-                  <span className="inline-flex items-center gap-1 min-w-0">
-                    <User className="w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate">{lesson.t}</span>
-                  </span>
-                )
+                <span className="inline-flex items-center gap-1 min-w-0">
+                  <User className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">{lesson.t}</span>
+                </span>
               )}
 
               {lesson.url && (
